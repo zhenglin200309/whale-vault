@@ -390,6 +390,11 @@ button{font-family:inherit;}
   display:flex;justify-content:space-between;align-items:baseline;
   margin:38px 0 14px;font-size:27px;letter-spacing:.06em;color:rgba(255,238,205,.85);
 }
+.field-label .limit{
+  font-size:20px;letter-spacing:.01em;font-weight:400;
+  color:rgba(214,230,244,.46);
+  font-family:"WXSans",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+}
 #durLabel{font-size:25px;color:#ffdd9b;}
 .amount-input{
   display:flex;align-items:center;gap:12px;height:94px;padding:0 28px;
@@ -753,10 +758,10 @@ button{font-family:inherit;}
         <div class="sheet-title">金库设置</div>
         <div class="sheet-sub">下一次开启生效 · 也可用网址参数 to 与 dur 调整</div>
 
-        <label class="field-label" for="amountInput">终点金额</label>
+        <label class="field-label" for="amountInput"><span>终点金额</span><span class="limit">上限 ¥999,999,999,999.99</span></label>
         <div class="amount-input">
           <span>¥</span>
-          <input id="amountInput" inputmode="decimal" autocomplete="off" spellcheck="false">
+          <input id="amountInput" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="18">
         </div>
         <div class="presets" id="presets">
           <button type="button" data-v="8.88">8.88</button>
@@ -764,7 +769,8 @@ button{font-family:inherit;}
           <button type="button" data-v="520.00">520.00</button>
           <button type="button" data-v="8888.88">8,888.88</button>
           <button type="button" data-v="88888.88">88,888.88</button>
-          <button type="button" data-v="999999.99">999,999.99</button>
+          <button type="button" data-v="100000000">1 亿</button>
+          <button type="button" data-v="10000000000">100 亿</button>
         </div>
 
         <label class="field-label" for="durInput">爬升时长 <span id="durLabel">6.5 秒</span></label>
@@ -803,10 +809,13 @@ button{font-family:inherit;}
   let target = DEFAULTS.target;
   let duration = DEFAULTS.duration;
 
+  const MAX_TARGET = 999999999999.99;
+  const MAX_TARGET_TEXT = MAX_TARGET.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   function clampTarget(n) {
     n = Math.round(n * 100) / 100;
     if (!isFinite(n) || n < 0.01) n = 0.01;
-    if (n > 9999999.99) n = 9999999.99;
+    if (n > MAX_TARGET) n = MAX_TARGET;
     return n;
   }
   function clampDur(n) {
@@ -847,6 +856,7 @@ button{font-family:inherit;}
   const SLOT_D = 59, SLOT_DOT = 29, SLOT_COMMA = 29;
   const YEN_W = 38, GAP = 19, CX = 431;
   const DIGIT_TOP = 578, DIGIT_BOTTOM = 678, CELL_H = 96;
+  const MAX_GROUP_W = 800;
   const TEXT_COLOR = '#D1D1D1';
   const BG_COLOR = '#191919';
 
@@ -908,8 +918,12 @@ button{font-family:inherit;}
       // 转轮版：每个轮子只转整数圈，落点一定对准最终数字；
       // 位数随最高位轮子到达 1 而出现，避免前导零。
       let nInt = 1;
-      while (nInt <= 8 && wheelPos(nInt, P) >= 1 - 1e-7) nInt++;
-      const intStr = Number('9'.repeat(nInt)).toLocaleString('en-US');
+      while (nInt <= 14 && wheelPos(nInt, P) >= 1 - 1e-7) nInt++;
+      let intStr = '';
+      for (let i = 0; i < nInt; i++) {
+        if (i > 0 && (nInt - i) % 3 === 0) intStr += ',';
+        intStr += '9';
+      }
       let di = 0;
       for (const ch of intStr) {
         if (ch === ',') {
@@ -980,24 +994,36 @@ button{font-family:inherit;}
     lastTime: 0,
     tickAcc: 0,
     raf: 0,
-    curLayoutW: null
+    curLayoutW: null,
+    curScale: 1
   };
 
   function drawAmount(V, dt, P) {
     if (P === undefined || P === null) P = target > 0 ? Math.min(1, V / target) : 0;
     const { slots, totalW } = buildSlots(V, P);
+    const targetScale = Math.min(1, MAX_GROUP_W / totalW);
     if (state.curLayoutW === null || dt === null || dt === undefined) {
       state.curLayoutW = totalW;
+      state.curScale = targetScale;
     } else {
       const k = 1 - Math.exp(-dt / 0.085);
       state.curLayoutW += (totalW - state.curLayoutW) * k;
       if (Math.abs(totalW - state.curLayoutW) < 0.05) state.curLayoutW = totalW;
+      const ks = 1 - Math.exp(-dt / 0.085);
+      state.curScale += (targetScale - state.curScale) * ks;
+      if (Math.abs(targetScale - state.curScale) < 0.001) state.curScale = targetScale;
     }
 
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = TEXT_COLOR;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+
+    ctx.save();
+    const sc = state.curScale;
+    ctx.translate(CX, BASE);
+    ctx.scale(sc, sc);
+    ctx.translate(-CX, -BASE);
 
     const left = CX - state.curLayoutW / 2;
 
@@ -1018,6 +1044,7 @@ button{font-family:inherit;}
       else if (s.t === 'lit') drawGlyph(s.ch, cx, BASE);
       x += s.w;
     }
+    ctx.restore();
   }
 
   /* ===================== 缓动 + 数据颤动的进度曲线 ===================== */
@@ -1357,7 +1384,12 @@ button{font-family:inherit;}
     durLabel.textContent = (Math.round(dur * 10) / 10).toString().replace(/\.0$/, '') + ' 秒';
     sheetNote.classList.remove('warn');
     if (v === null || !isFinite(v) || v < 0.01) {
-      sheetNote.textContent = '请输入 0.01 ~ 9,999,999.99 之间的金额。';
+      sheetNote.textContent = `请输入 0.01 ~ ${MAX_TARGET_TEXT} 之间的金额。`;
+      sheetNote.classList.add('warn');
+      return;
+    }
+    if (v > MAX_TARGET) {
+      sheetNote.textContent = `上限为 ¥${MAX_TARGET_TEXT}，超出的部分会按上限计算。`;
       sheetNote.classList.add('warn');
       return;
     }
@@ -1396,7 +1428,7 @@ button{font-family:inherit;}
   function saveSettings() {
     const v = parseAmount(amountInput.value);
     if (v === null || !isFinite(v) || v < 0.01) {
-      sheetNote.textContent = '金额格式不对：请输入 0.01 ~ 9,999,999.99 之间的数字。';
+      sheetNote.textContent = `金额格式不对：请输入 0.01 ~ ${MAX_TARGET_TEXT} 之间的数字。`;
       sheetNote.classList.add('warn');
       return;
     }
